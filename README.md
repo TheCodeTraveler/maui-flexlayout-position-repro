@@ -2,7 +2,9 @@
 
 `FlexLayout.Position` is lost when it is set before the `FlexLayout` has a parent. XAML and object initializers set it that early, so `<FlexLayout Position="Absolute">` inside another `FlexLayout` is laid out as `Relative`. Set after the parent, the same value works.
 
-CI: see the Actions tab.
+CI: [proving run](https://github.com/TheCodeTraveler/maui-flexlayout-position-repro/actions/runs/51161138461)
+
+Upstream issue: https://github.com/dotnet/maui/issues/42256
 
 ## Reproduce locally
 
