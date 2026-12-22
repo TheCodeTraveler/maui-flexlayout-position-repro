@@ -1,0 +1,91 @@
+name: Repro
+
+on:
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: repro-${{ github.ref }}
+    cancel-in-progress: true
+
+env:
+    DOTNET_NOLOGO: 'true'
+    DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+    repro:
+        name: repro (${{ matrix.os }})
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 20
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-2025]
+        steps:
+            -   name: Checkout code
+                uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            -   name: Setup .NET SDK
+                uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+                with:
+                    global-json-file: global.json
+
+            -   name: Restore and build the repro
+                id: build
+                shell: bash
+                run: dotnet build src/Repro -c Release
+
+            -   name: Run the bug part (Position set before the parent must be lost)
+                if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+                shell: bash
+                run: dotnet run --no-build -c Release --project src/Repro -- bug 2>&1 | tee repro-bug.log
+
+            -   name: Run the control part (Position set after the parent, and the default, must be applied)
+                if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+                shell: bash
+                run: dotnet run --no-build -c Release --project src/Repro -- control 2>&1 | tee repro-control.log
+
+            -   name: Assert both parts and write the summary
+                if: always()
+                shell: bash
+                run: |
+                    {
+                        echo "## ${{ matrix.os }}: FlexLayout.Position (no device)"
+                        echo
+                        echo 'The workflow is green only when the bug part reproduces the bug and the control part is clean.'
+                        echo
+                    } >> "$GITHUB_STEP_SUMMARY"
+                    failed=0
+                    for part in bug:3 control:2; do
+                        name="${part%%:*}"
+                        if grep -q "FLEXLAYOUT POSITION REPRO RESULT part=$name ok=True scenarios=${part##*:}" "repro-$name.log" 2>/dev/null; then
+                            tr -d '\r' < "results/$name.md" >> "$GITHUB_STEP_SUMMARY"
+                        else
+                            failed=1
+                            {
+                                echo "### $name part"
+                                echo
+                                echo "**FAIL: the $name part did not report ok=True (see the uploaded log).**"
+                                if [ -f "results/$name.md" ]; then
+                                    echo
+                                    tr -d '\r' < "results/$name.md" | tail -n +3
+                                fi
+                            } >> "$GITHUB_STEP_SUMMARY"
+                        fi
+                        echo >> "$GITHUB_STEP_SUMMARY"
+                    done
+                    exit $failed
+
+            -   name: Upload repro logs
+                if: always()
+                uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+                with:
+                    name: results-${{ matrix.os }}
+                    path: |
+                        repro-*.log
+                        results/*.md
+                    if-no-files-found: error
